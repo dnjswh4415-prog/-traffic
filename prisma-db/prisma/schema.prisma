@@ -1,0 +1,174 @@
+generator client {
+  // Prisma Client를 생성하는 설정이다.
+  // 우리는 Spring Boot에서 Prisma Client를 직접 쓰지는 않지만,
+  // Prisma migrate와 studio를 쓰기 위해 남겨둔다.
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  // 사용할 DB 종류를 MySQL로 지정한다.
+  provider = "mysql"
+
+  // Prisma 7에서는 url을 schema.prisma에 쓰지 않고 prisma.config.ts에서 관리한다.
+  // Prisma 6을 쓰면 여기 안에 url = env("DATABASE_URL")을 넣을 수 있다.
+}
+
+model User {
+  // 사용자의 고유 번호이다.
+  // MySQL에서는 AUTO_INCREMENT 기본키로 생성된다.
+  id Int @id @default(autoincrement())
+
+  // 로그인 또는 사용자 식별에 사용할 이메일이다.
+  // @unique가 있으므로 같은 이메일은 중복 저장될 수 없다.
+  email String @unique
+
+  // 사용자의 비밀번호이다.
+  // 나중에는 반드시 BCrypt로 암호화해서 저장해야 한다.
+  password String
+
+  // 사용자 이름이다.
+  name String
+
+  // 사용자 권한이다.
+  // 기본값은 USER이고, 나중에 ADMIN을 추가할 수 있다.
+  role String @default("USER")
+
+  // 사용자가 생성된 시간이다.
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // User 1명이 여러 개의 대기권을 가질 수 있다는 관계이다.
+  waitingTickets WaitingTicket[]
+
+  // User 1명이 여러 개의 예매 내역을 가질 수 있다는 관계이다.
+  reservations Reservation[]
+
+  // 실제 MySQL 테이블 이름을 users로 만든다.
+  @@map("users")
+}
+
+model Event {
+  // 이벤트의 고유 번호이다.
+  // 예: 아이유 콘서트 id = 1, 자료구조 수강신청 id = 2
+  id Int @id @default(autoincrement())
+
+  // 이벤트 제목이다.
+  title String
+
+  // 이벤트의 최대 수용 인원이다.
+  // 예: 정원 50명
+  capacity Int
+
+  // 현재 예매 또는 신청에 성공한 인원 수이다.
+  // DB 컬럼명은 current_count로 저장한다.
+  currentCount Int @default(0) @map("current_count")
+
+  // 이벤트 상태이다.
+  // OPEN이면 신청 가능, CLOSED면 마감 상태로 본다.
+  status String @default("OPEN")
+
+  // 이벤트 생성 시간이다.
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Event 1개에 여러 대기권이 연결될 수 있다.
+  waitingTickets WaitingTicket[]
+
+  // Event 1개에 여러 예매 내역이 연결될 수 있다.
+  reservations Reservation[]
+
+  // OPEN 이벤트 목록을 자주 조회할 수 있으므로 status에 인덱스를 건다.
+  @@index([status])
+
+  // 실제 MySQL 테이블 이름을 events로 만든다.
+  @@map("events")
+}
+
+model WaitingTicket {
+  // 대기권의 고유 번호이다.
+  id Int @id @default(autoincrement())
+
+  // 대기권을 가진 사용자 id이다.
+  // users 테이블의 id와 연결된다.
+  userId Int @map("user_id")
+
+  // 대기권이 속한 이벤트 id이다.
+  // events 테이블의 id와 연결된다.
+  eventId Int @map("event_id")
+
+  // 이벤트별 대기 순번이다.
+  // 예: 1번 이벤트에서 153번째 대기자
+  queueNumber Int @map("queue_number")
+
+  // 대기권 상태이다.
+  // WAITING: 대기 중
+  // ENTERED: 입장권 발급됨
+  // COMPLETED: 예매 완료
+  // EXPIRED: 입장 시간 만료
+  status String @default("WAITING")
+
+  // 대기권 생성 시간이다.
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // 입장권 만료 시간이다.
+  // ENTERED 상태가 되었을 때 현재 시간 + 3분 같은 식으로 설정한다.
+  expiredAt DateTime? @map("expired_at")
+
+  // WaitingTicket은 User와 연결된다.
+  user User @relation(fields: [userId], references: [id])
+
+  // WaitingTicket은 Event와 연결된다.
+  event Event @relation(fields: [eventId], references: [id])
+
+  // 같은 사용자는 같은 이벤트 대기열에 한 번만 들어갈 수 있다.
+  // 즉, userId=1, eventId=1 조합은 중복될 수 없다.
+  @@unique([userId, eventId])
+
+  // 대기열 앞 50명을 뽑을 때 가장 중요한 인덱스이다.
+  // eventId로 이벤트를 찾고, status가 WAITING인 사람만 찾고, queueNumber 순서로 정렬할 때 사용한다.
+  @@index([eventId, status, queueNumber])
+
+  // 만료된 입장권을 정리할 때 사용할 수 있는 인덱스이다.
+  // 예: eventId=1이고 status=ENTERED이고 expiredAt이 지난 사람 조회
+  @@index([eventId, status, expiredAt])
+
+  // 실제 MySQL 테이블 이름을 waiting_tickets로 만든다.
+  @@map("waiting_tickets")
+}
+
+model Reservation {
+  // 예매 내역의 고유 번호이다.
+  id Int @id @default(autoincrement())
+
+  // 예매한 사용자 id이다.
+  userId Int @map("user_id")
+
+  // 예매한 이벤트 id이다.
+  eventId Int @map("event_id")
+
+  // 예매 상태이다.
+  // SUCCESS: 예매 성공
+  // CANCELLED: 취소
+  status String @default("SUCCESS")
+
+  // 예매 생성 시간이다.
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Reservation은 User와 연결된다.
+  user User @relation(fields: [userId], references: [id])
+
+  // Reservation은 Event와 연결된다.
+  event Event @relation(fields: [eventId], references: [id])
+
+  // 같은 사용자가 같은 이벤트를 두 번 예매하지 못하게 막는다.
+  // 이게 중복 예매 방지의 핵심이다.
+  @@unique([userId, eventId])
+
+  // 특정 이벤트의 예매 성공자 목록을 조회할 때 사용한다.
+  // 예: eventId=1이고 status=SUCCESS인 예매 목록 조회
+  @@index([eventId, status])
+
+  // 특정 이벤트의 예매 내역을 시간순으로 조회할 때 사용한다.
+  @@index([eventId, createdAt])
+
+  // 실제 MySQL 테이블 이름을 reservations로 만든다.
+  @@map("reservations")
+}
